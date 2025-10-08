@@ -1,5 +1,5 @@
+# Global options - works for both environments
 {
-    # Global options - works for both environments
     email {$LETSENCRYPT_EMAIL}
 }
 
