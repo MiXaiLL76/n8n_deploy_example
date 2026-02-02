@@ -1,49 +1,181 @@
 volumes:
-  qdrant_storage:
-  caddy-data:
-  caddy-config:
-  valkey-data:
-  langfuse_postgres_data:
-  langfuse_clickhouse_data:
-  langfuse_clickhouse_logs:
-  langfuse_minio_data:
+  postgres_n8n_data:
+  valkey_data:
 
 x-n8n: &service-n8n
-  image: n8nio/n8n:latest
-  environment: &service-n8n-env
+  image: n8nio/n8n:2.4.8
+  environment:
+    # Database
     DB_TYPE: postgresdb
-    DB_POSTGRESDB_HOST: postgres
-    DB_POSTGRESDB_USER: postgres
+    DB_POSTGRESDB_HOST: ${POSTGRES_HOST:-postgres}
+    DB_POSTGRESDB_PORT: ${POSTGRES_PORT:-5432}
+    DB_POSTGRESDB_USER: ${POSTGRES_USER:-postgres}
     DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
-    DB_POSTGRESDB_DATABASE: postgres
-    N8N_DIAGNOSTICS_ENABLED: false
-    N8N_PERSONALIZATION_ENABLED: false
+    DB_POSTGRESDB_DATABASE: ${POSTGRES_DB:-postgres}
+    # Connection pooling для PostgreSQL
+    DB_POSTGRESDB_POOL_SIZE: ${DB_POSTGRESDB_POOL_SIZE:-90}
+
+    # Core n8n settings
+    N8N_PERSONALIZATION_ENABLED: ${N8N_PERSONALIZATION_ENABLED:-false}
     N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
     N8N_USER_MANAGEMENT_JWT_SECRET: ${N8N_USER_MANAGEMENT_JWT_SECRET}
+
+    # URLs
     WEBHOOK_URL: ${N8N_HOSTNAME:+https://}${N8N_HOSTNAME:-http://localhost:5678}
+    N8N_PROTOCOL: ${N8N_PROTOCOL:-https}
+    N8N_PATH: ${N8N_PATH:-/}
+
+    # Environment
     NODE_ENV: production
+
+    # Queue mode (ОБЯЗАТЕЛЬНО для production)
     EXECUTIONS_MODE: queue
-    N8N_RUNNERS_ENABLED: true
     QUEUE_HEALTH_CHECK_ACTIVE: true
-    QUEUE_BULL_REDIS_HOST: ${REDIS_HOST:-redis}
-    QUEUE_BULL_REDIS_PORT: ${REDIS_PORT:-6379}
+
+    # N8N_RUNNERS
+    N8N_RUNNERS_ENABLED: true
+    N8N_RUNNERS_MODE: external
+    N8N_RUNNERS_BROKER_LISTEN_ADDRESS: 0.0.0.0
+    N8N_RUNNERS_AUTH_TOKEN: ${N8N_ENCRYPTION_KEY}
+    N8N_RUNNERS_MAX_CONCURRENCY: 10
+    N8N_NATIVE_PYTHON_RUNNER: true
+
+    # Redis/Valkey настройки
+    QUEUE_BULL_REDIS_HOST: ${QUEUE_BULL_REDIS_HOST:-redis}
+    QUEUE_BULL_REDIS_PORT: ${QUEUE_BULL_REDIS_PORT:-6379}
+    QUEUE_BULL_REDIS_DB: ${QUEUE_BULL_REDIS_DB:-0}
+    QUEUE_BULL_REDIS_TIMEOUT_THRESHOLD: ${QUEUE_BULL_REDIS_TIMEOUT_THRESHOLD:-20000}
+
+    # Worker настройки (оптимизированы под нагрузку)
+    QUEUE_WORKER_LOCK_DURATION: 180000
+    QUEUE_WORKER_LOCK_RENEW_TIME: 20000
+    QUEUE_WORKER_STALLED_INTERVAL: 60000
+    QUEUE_WORKER_MAX_STALLED_COUNT: 3
+
+    # Permissions
     N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: true
     N8N_COMMUNITY_PACKAGES_ALLOW_TOOL_USAGE: true
+
+    # Node.js function settings
     NODE_FUNCTION_ALLOW_BUILTIN: "*"
     NODE_FUNCTION_ALLOW_EXTERNAL: cheerio,axios,moment,lodash
     N8N_COMMUNITY_PACKAGE_ENABLED: true
+
+    # Monitoring
+    N8N_METRICS: true
+    N8N_METRICS_INCLUDE_API_ENDPOINTS: true
+    N8N_METRICS_INCLUDE_CACHE_METRICS: true
+    N8N_METRICS_INCLUDE_MESSAGE_EVENT_BUS_METRICS: true
+    N8N_METRICS_INCLUDE_WORKFLOW_ID_LABEL: true
+
+    # Proxy
+    N8N_PROXY_HOPS: 1
+
+    # Payload limits
+    N8N_PAYLOAD_SIZE_MAX: 128
+    N8N_FORMDATA_FILE_SIZE_MAX: 128
+
+    # Timezone & Locale
+    GENERIC_TIMEZONE: Europe/Moscow
+    N8N_DEFAULT_LOCALE: en
+
+    # Concurrency (КРИТИЧНО - регулирует параллельные выполнения)
+    N8N_CONCURRENCY_PRODUCTION_LIMIT: ${N8N_CONCURRENCY_PRODUCTION_LIMIT:-10}
+
+    # Executions
+    EXECUTIONS_DATA_PRUNE: true
+    EXECUTIONS_DATA_MAX_AGE: ${EXECUTIONS_DATA_MAX_AGE:-168}
+    EXECUTIONS_DATA_PRUNE_MAX_COUNT: ${EXECUTIONS_DATA_PRUNE_MAX_COUNT:-100000}
+    EXECUTIONS_DATA_PRUNE_HARD_DELETE_BUFFER: ${EXECUTIONS_DATA_PRUNE_HARD_DELETE_BUFFER:-1}
+    EXECUTIONS_TIMEOUT: 120
+    EXECUTIONS_TIMEOUT_MAX: 120
+    OFFLOAD_MANUAL_EXECUTIONS_TO_WORKERS: true
+    N8N_WORKFLOW_AUTODEACTIVATION_ENABLED: true
+
+    # Binary data
+    N8N_BINARY_DATA_STORAGE_PATH: /binaryData
+    N8N_DEFAULT_BINARY_DATA_MODE: filesystem
+
+    # Performance & Memory
+    NODE_OPTIONS: "--max-old-space-size=3072 --max-http-header-size=32768"
+
+    # Graceful shutdown
+    N8N_GRACEFUL_SHUTDOWN_TIMEOUT: ${N8N_GRACEFUL_SHUTDOWN_TIMEOUT:-60}
+
+    # Security
+    N8N_BLOCK_ENV_ACCESS_IN_NODE: ${N8N_BLOCK_ENV_ACCESS_IN_NODE:-false}
+    N8N_SECURE_COOKIE: ${N8N_SECURE_COOKIE:-true}
+
+    # Cache
+    CACHE_REDIS_HOST: ${QUEUE_BULL_REDIS_HOST:-redis}
+    CACHE_REDIS_PORT: ${QUEUE_BULL_REDIS_PORT:-6379}
+    CACHE_REDIS_DB: 1
+
+    # Push (websocket для UI updates)
+    N8N_PUSH_BACKEND: ${N8N_PUSH_BACKEND:-websocket}
+
+    # Log level
+    N8N_LOG_LEVEL: ${N8N_LOG_LEVEL:-info}
+    N8N_LOG_OUTPUT: ${N8N_LOG_OUTPUT:-console}
+
+  volumes:
+    - ./n8n_storage:/home/node/.n8n
+    - ./n8n_binaryData:/binaryData
+
+  healthcheck:
+    test: ["CMD", "curl", "-f", "http://localhost:5678/healthz"]
+    interval: 15s
+    timeout: 20s
+    retries: 5
+    start_period: 90s
+
+  deploy:
+    resources:
+      limits:
+        cpus: "1.5"
+        memory: 4G
+      reservations:
+        cpus: "0.5"
+        memory: 2G
+
+
+x-n8n-runner: &service-n8n-runner
+    image: n8nio/runners:2.1.4
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"  # Больше CPU для воркеров
+          memory: 2G
+        reservations:
+          cpus: "0.25"
+          memory: 1G
+
+    restart: unless-stopped
+    environment: &service-n8n-runner-env
+      N8N_RUNNERS_LAUNCHER_LOG_LEVEL: info
+      N8N_RUNNERS_TASK_BROKER_URI: http://n8n:5679
+      N8N_RUNNERS_AUTH_TOKEN: ${N8N_ENCRYPTION_KEY}
+      GENERIC_TIMEZONE: Europe/Moscow
+      N8N_DEFAULT_LOCALE: en
+
+      # Отключаем auto-shutdown - runners останутся живыми постоянно
+      N8N_RUNNERS_AUTO_SHUTDOWN_TIMEOUT: 600
+
+      NODE_OPTIONS: "--max-old-space-size=1536"  # 1.5GB для runners
+
+    depends_on:
+      n8n:
+        condition: service_healthy
 
 services:
   n8n:
     <<: *service-n8n
     container_name: n8n
     restart: unless-stopped
-    volumes:
-      - ./n8n_storage:/home/node/.n8n
-      - ./n8n/backup:/backup
-      - ./shared:/data/shared
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
   n8n-worker:
@@ -52,7 +184,7 @@ services:
     command: worker
     volumes:
       - ./n8n_storage:/home/node/.n8n
-      - ./shared:/data/shared
+      - ./n8n_binaryData:/binaryData
     depends_on:
       n8n:
         condition: service_started
@@ -62,6 +194,14 @@ services:
         condition: service_healthy
     deploy:
       replicas: ${N8N_WORKER_COUNT:-1}
+
+  n8n-runner:
+    <<: *service-n8n-runner
+    container_name: n8n-runner
+    environment:
+      <<: *service-n8n-runner-env
+      N8N_RUNNERS_TASK_BROKER_URI: http://n8n-worker:5679
+
 
   caddy:
     container_name: caddy
@@ -93,24 +233,24 @@ services:
 
   postgres:
     container_name: postgres
-    image: postgres:${POSTGRES_VERSION:-latest}
+    image: postgres:${POSTGRES_VERSION:-16}
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
       interval: 3s
-      timeout: 3s
+      timeout: 5s
       retries: 10
     environment:
-      POSTGRES_USER: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
     volumes:
-      - langfuse_postgres_data:/var/lib/postgresql/data
+      - postgres_n8n_data:/var/lib/postgresql/data
 
   redis:
     container_name: redis
-    image: docker.io/valkey/valkey:8-alpine
-    command: valkey-server --save 30 1 --loglevel warning
+    image: docker.io/valkey/valkey:9-alpine
+    command: valkey-server --save 60 1000 --loglevel warning --maxmemory 2gb --maxmemory-policy allkeys-lru
     restart: unless-stopped
     volumes:
       - valkey-data:/data
@@ -123,10 +263,19 @@ services:
     logging:
       driver: "json-file"
       options:
-        max-size: "1m"
-        max-file: "1"
+        max-size: "5m"
+        max-file: "3"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 3s
-      timeout: 10s
-      retries: 10
+      interval: 10s
+      timeout: 15s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 2.5G
+        reservations:
+          cpus: "0.1"
+          memory: 512M
