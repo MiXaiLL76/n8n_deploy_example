@@ -1,6 +1,8 @@
 volumes:
   postgres_n8n_data:
-  valkey_data:
+  valkey-data:
+  caddy-data:
+  caddy-config:
 
 x-n8n: &service-n8n
   image: n8nio/n8n:2.4.8
